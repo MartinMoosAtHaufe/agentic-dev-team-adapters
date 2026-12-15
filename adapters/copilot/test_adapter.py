@@ -195,6 +195,7 @@ class AdapterTests(unittest.TestCase):
             for warning in adapter.read_json(plugin / "adapter-state.json")["limitations"]
         ))
         self.assertEqual("haiku", adapter.read_json(plugin / "adapter-state.json")["agent_models"]["reviewer"])
+        self.assertEqual("high", adapter.read_json(plugin / "adapter-state.json")["agent_efforts"]["reviewer"])
         for path, content in original.items():
             self.assertEqual(path.read_bytes(), content)
         self.assertEqual(
@@ -399,6 +400,60 @@ class AdapterTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "reviewer.md: .*model"):
                     adapter.prepare_plugin()
 
+    def test_effort_declarations_are_preserved_in_dispatch_context(self) -> None:
+        agent = self.source / "agents" / "reviewer.md"
+        for declaration, expected in [
+            ("", None),
+            ("effort: inherit", "inherit"),
+            ("effort: low", "low"),
+            ("effort: medium", "medium"),
+            ("effort: high", "high"),
+            ("effort: xhigh", "xhigh"),
+            ("effort: max", "max"),
+        ]:
+            with self.subTest(declaration=declaration):
+                agent.write_text(
+                    "---\nname: reviewer\nmodel: haiku\n"
+                    f"{declaration}\ntools: Read, Agent\n---\nBody",
+                    encoding="utf-8",
+                )
+                plugin = adapter.prepare_plugin()
+                self.assertEqual(
+                    expected,
+                    adapter.read_json(plugin / "adapter-state.json")["agent_efforts"]["reviewer"],
+                )
+                self.assertIn(
+                    f'"reviewer": {json.dumps(expected)}',
+                    adapter.runtime_context(plugin),
+                )
+                output, _ = adapter.run_hook("PreToolUse", {
+                    "cwd": str(self.root), "toolName": "task",
+                    "toolArgs": {
+                        "agent_type": "dev-team:reviewer",
+                        "prompt": "Review",
+                    },
+                }, plugin)
+                modified = output["modifiedArgs"]
+                if expected in {None, "inherit"}:
+                    self.assertNotIn("reasoning_effort", modified)
+                else:
+                    self.assertEqual(expected, modified["reasoning_effort"])
+
+    def test_empty_duplicate_or_unknown_effort_declarations_are_rejected(self) -> None:
+        agent = self.source / "agents" / "reviewer.md"
+        for declaration in [
+            "effort:", "effort:  ", "effort: extreme",
+            "effort: high\neffort: low",
+        ]:
+            with self.subTest(declaration=declaration):
+                agent.write_text(
+                    "---\nname: reviewer\nmodel: haiku\n"
+                    f"{declaration}\ntools: Read, Agent\n---\nBody",
+                    encoding="utf-8",
+                )
+                with self.assertRaisesRegex(ValueError, "reviewer.md: .*effort"):
+                    adapter.prepare_plugin()
+
     def test_invalid_runtime_configuration_is_reported_without_rebuilding(self) -> None:
         plugin = adapter.prepare_plugin()
         for models in [None, [], "model", {"haiku": None}, {"haiku": ""}, {"haiku": 42},
@@ -541,6 +596,13 @@ class AdapterTests(unittest.TestCase):
                 self.assertIn("models must map", result.stderr)
 
     def test_native_dispatch_receives_fresh_context_and_preserves_overrides(self) -> None:
+        reviewer = self.source / "agents" / "reviewer.md"
+        reviewer.write_text(
+            reviewer.read_text().replace(
+                "model: haiku\ntools:", "model: haiku\neffort: high\ntools:",
+            ),
+            encoding="utf-8",
+        )
         (self.source / "agents" / "worker.md").write_text(
             "---\nname: worker\nmodel: sonnet\n---\nWorker", encoding="utf-8",
         )
@@ -571,9 +633,23 @@ class AdapterTests(unittest.TestCase):
         self.assertEqual("dev-team:reviewer", updated["agent_type"])
         self.assertNotIn("subagent_type", updated)
         self.assertEqual("explicit-override", updated["model"])
+        self.assertEqual("high", updated["reasoning_effort"])
         self.assertTrue(updated["prompt"].startswith("Review this\n\n"))
         self.assertIn("Load declared example skill", updated["prompt"])
         self.assertIn("chosen-model", updated["prompt"])
+        output, _ = adapter.run_hook("PreToolUse", {
+            "cwd": str(self.root), "toolName": "task",
+            "toolArgs": {**original, "reasoning_effort": "low"},
+        }, plugin)
+        self.assertEqual("low", output["modifiedArgs"]["reasoning_effort"])
+        output, _ = adapter.run_hook("PreToolUse", {
+            "cwd": str(self.root), "toolName": "task",
+            "toolArgs": json.dumps(original),
+        }, plugin)
+        updated = output["modifiedArgs"]
+        self.assertEqual("explicit-override", updated["model"])
+        self.assertEqual("high", updated["reasoning_effort"])
+        self.assertTrue(updated["prompt"].startswith("Review this\n\n"))
         adapter.write_json(self.mapping, {"models": {"haiku": "changed-runtime-model"}})
         context, _ = adapter.run_hook("subagentStart", {
             "cwd": str(self.root), "agentName": "dev-team:reviewer",
@@ -658,6 +734,31 @@ class AdapterTests(unittest.TestCase):
         output, _ = adapter.run_hook("SessionStart", {"cwd": str(self.root)}, plugin)
         self.assertIn("Upstream instructions", output["additionalContext"])
 
+    def test_real_claude_transcript_hooks_are_explicitly_omitted(self) -> None:
+        required = {
+            "hooks/autocompact_setup_nudge.py",
+            "hooks/post_compact_state_reinject.py",
+            "hooks/cost_meter.py",
+            "hooks/phase_marker.py",
+            "hooks/code_intelligence_nudge.py",
+            "hooks/code_intelligence_turn_mark.py",
+            "hooks/subagent_completion_guard.py",
+            "hooks/review_verdict_recorder.py",
+            "hooks/acceptance_examination_recorder.py",
+            "hooks/tier_dispatch_recorder.py",
+        }
+        self.assertLessEqual(required, set(adapter.UNSUPPORTED_HOOKS))
+        source = marketplace.REPOSITORY / "plugins" / "dev-team"
+        specs = adapter.hook_specs(source)
+        registered = {
+            spec["script"]
+            for entries in specs.values()
+            for spec in entries
+        }
+        for script in required:
+            with self.subTest(script=script):
+                self.assertIn(script, registered)
+
     def test_unknown_command_refuses_to_replace_working_projection(self) -> None:
         plugin = adapter.prepare_plugin(self.source)
         before = (plugin / "adapter-state.json").read_bytes()
@@ -702,6 +803,67 @@ class AdapterTests(unittest.TestCase):
             "tool_name": "Write", "tool_input": {"path": "safe.py", "file_text": "new"},
         })
         self.assertEqual("new", normalized["tool_input"]["content"])
+        self.assertEqual(
+            "/sessions/child.jsonl",
+            adapter.normalize_payload({
+                "agentTranscriptPath": "/sessions/child.jsonl",
+            })["agent_transcript_path"],
+        )
+        normalized = adapter.normalize_payload({
+            "transcriptPath": "/sessions/parent.jsonl",
+            "agentTranscriptPath": "/sessions/child.jsonl",
+            "transcript_path": "/sessions/authoritative-parent.jsonl",
+            "agent_transcript_path": "/sessions/authoritative-child.jsonl",
+        })
+        self.assertEqual(
+            "/sessions/authoritative-parent.jsonl",
+            normalized["transcript_path"],
+        )
+        self.assertEqual(
+            "/sessions/authoritative-child.jsonl",
+            normalized["agent_transcript_path"],
+        )
+        for payload in [
+            {
+                "toolName": "edit",
+                "toolArgs": json.dumps({
+                    "path": "safe.py",
+                    "old_str": "before",
+                    "new_str": "after",
+                }),
+            },
+            {
+                "tool_name": "apply_patch",
+                "tool_input": json.dumps({
+                    "input": "*** Begin Patch\n*** Add File: safe.py\n*** End Patch",
+                }),
+            },
+        ]:
+            with self.subTest(payload=payload):
+                normalized = adapter.normalize_payload(payload)
+                self.assertIsInstance(normalized["tool_input"], dict)
+                if payload.get("toolName") == "edit":
+                    self.assertEqual({
+                        "path": "safe.py",
+                        "file_path": "safe.py",
+                        "old_str": "before",
+                        "old_string": "before",
+                        "new_str": "after",
+                        "new_string": "after",
+                    }, normalized["tool_input"])
+                else:
+                    self.assertIn("*** Begin Patch", normalized["tool_input"]["input"])
+                    output, _ = adapter.run_hook("PreToolUse", {
+                        "cwd": str(self.root),
+                        "toolName": "apply_patch",
+                        "toolArgs": json.dumps({
+                            "input": (
+                                "*** Begin Patch\n*** Add File: .env\n"
+                                "x\n*** End Patch"
+                            ),
+                        }),
+                    }, adapter.prepare_plugin())
+                    self.assertEqual("deny", output["permissionDecision"])
 
     def test_real_post_edit_hooks_receive_native_patch_destinations(self) -> None:
         self.use_upstream_hook("PostToolUse", "Edit|Write", "js_fp_review.py")
@@ -718,14 +880,16 @@ class AdapterTests(unittest.TestCase):
             "*** Update File: old.ts\r\n*** Move to: moved file.ts\r\n"
             "*** Delete File: gone.ts\r\n*** End Patch"
         )
-        for payload in [
+        for index, payload in enumerate([
             {"toolName": "apply_patch", "toolArgs": patch_text},
             {"toolName": "apply_patch", "toolArgs": {"input": patch_text}},
             {"tool_name": "apply_patch", "tool_input": {"patchText": patch_text}},
-        ]:
+        ]):
             with self.subTest(payload=payload):
                 output, _ = adapter.run_hook("PostToolUse", {
-                    "cwd": str(self.root), **payload,
+                    "cwd": str(self.root),
+                    "sessionId": f"patch-destinations-{index}",
+                    **payload,
                 }, plugin)
                 warnings = output.get("additionalContext", "")
                 for content in ["first.push(1)", "second.pop()", "moved.sort()"]:
