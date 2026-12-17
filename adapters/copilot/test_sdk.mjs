@@ -11,7 +11,7 @@ import process from "node:process";
 import { createInterface } from "node:readline";
 import { clearTimeout, setTimeout } from "node:timers";
 import { fileURLToPath } from "node:url";
-import { CopilotClient, RuntimeConnection } from "@github/copilot-sdk";
+import { CopilotClient, RuntimeConnection } from "@microsoft/copilot-sdk";
 
 if (process.argv.includes("--mcp-fixture")) {
   for await (const line of createInterface({ input: process.stdin })) {
@@ -105,8 +105,10 @@ async function sendAndCollect(session, prompt) {
 
 const home = dirname(fileURLToPath(import.meta.url));
 const cli = process.env.COPILOT_CLI_PATH || "copilot";
+const python = process.platform === "win32" ? "python" : "python3";
 const authentication = new CopilotClient({
-  connection: RuntimeConnection.forStdio({ path: cli }),
+  mode: "coding-agent",
+  runtime: RuntimeConnection.forSpawnedStdio({ path: cli }),
 });
 let account;
 try {
@@ -122,7 +124,7 @@ try {
   const cwd = join(temporary, "workspace");
   mkdirSync(cwd);
   const marketplace = join(temporary, "relocated marketplace's directory");
-  execFileSync("python", [
+  execFileSync(python, [
     join(home, "build_marketplace.py"), "--output", marketplace,
   ], { encoding: "utf8" });
   const plugin = join(marketplace, "plugins", "dev-team");
@@ -134,6 +136,11 @@ try {
   const statePath = join(plugin, "adapter-state.json");
   const state = JSON.parse(readFileSync(statePath, "utf8"));
   state.agent_models["runtime-probe"] = "inherit";
+  writeFileSync(join(plugin, "agents", "model-routing-probe.md"),
+    "---\nname: model-routing-probe\ndescription: Tests native model routing\n"
+    + "model: route-alias\ntools: []\n---\n"
+    + "Do not use tools. Reply only MODEL_ROUTE_OK.\n");
+  state.agent_models["model-routing-probe"] = "route-alias";
   const probeSources = {
     "read-probe": "Read, Grep, Glob",
     "shell-probe": "Bash",
@@ -142,7 +149,7 @@ try {
     "no-tools-probe": "[]",
     "mcp-probe": "mcp__adapter_probe__allowed",
   };
-  execFileSync("python", ["-c",
+  execFileSync(python, ["-c",
     "import json,sys; from pathlib import Path; from agent_profiles import compile_profile; "
     + "root=Path(sys.argv[1]); "
     + "sources=json.loads(sys.argv[2]); "
@@ -187,7 +194,8 @@ try {
     }));
   }
   client = new CopilotClient({
-    connection: RuntimeConnection.forStdio({
+    mode: "coding-agent",
+    runtime: RuntimeConnection.forSpawnedStdio({
       path: cli,
       args: [
         "--disable-builtin-mcps",
@@ -209,21 +217,42 @@ try {
   execFileSync(cli, ["plugin", "install", "dev-team@dev-team-copilot"],
     { env: environment, encoding: "utf8" });
   await client.start();
+  const availableModels = await client.listModels();
+  const availableIds = new Set(availableModels.map((model) => model.id));
+  const preferredModels = ["claude-haiku-5.5", "mai-code-2-flash", "gpt-6-luna"];
+  const enabledModels = availableModels.filter((model) => !model.policy
+    || model.policy.state === "enabled");
+  const routingModels = [
+    ...preferredModels.filter((id) => availableIds.has(id)
+      && enabledModels.some((model) => model.id === id)),
+    ...enabledModels.map((model) => model.id).filter((id) => id !== "auto"
+      && !preferredModels.includes(id)),
+  ].slice(0, 2);
+  assert.equal(new Set(routingModels).size, 2,
+    `SDK requires two distinct enabled models for routing verification: ${
+      JSON.stringify(enabledModels.map((model) => model.id))
+    }`);
+  const initialRouting = routingModels[0];
+  const changedRouting = routingModels[1];
+  writeFileSync(config, JSON.stringify({
+    models: { "probe-key": "RUNTIME_MAPPING_V1", "route-alias": initialRouting },
+  }));
   const session = await client.createSession({
     workingDirectory: cwd,
     enableConfigDiscovery: true,
-    trustWorkingDirectory: "session",
-    enableFileHooks: true,
-    enableSkills: true,
+    filesystem: { trustWorkingDirectory: "session" },
+    hooks: { enableHostHooks: true },
+    skills: { enabled: true },
     availableTools: [
       "view", "grep", "rg", "glob", "create", "edit", "apply_patch", "skill", "task", "powershell", "bash",
       "adapter_probe/*", "other_probe/*",
     ],
-    onPermissionRequest: async () => ({ kind: "approve-once" }),
+    permissions: { onRequest: async () => ({ kind: "approve-once" }) },
   });
   const events = [];
   session.on((event) => {
     if (event.type.startsWith("tool.") || event.type.startsWith("hook.")
+      || event.type.startsWith("subagent.") || event.type === "assistant.usage"
       || event.type === "session.warning"
       || event.type === "session.error") {
       events.push(event);
@@ -323,7 +352,9 @@ try {
   assertChildSearch(events, probePath);
   console.log("SDK generated reviewer performed successful child search and file read");
   events.length = 0;
-  writeFileSync(config, JSON.stringify({ models: { "probe-key": "RUNTIME_MAPPING_V2" } }));
+  writeFileSync(config, JSON.stringify({
+    models: { "probe-key": "RUNTIME_MAPPING_V2", "route-alias": initialRouting },
+  }));
   const dispatch = await sendAndCollect(session,
     "This is an isolated runtime integration test. Do not load skills or read files. "
     + "Use native task exactly once with agent_type dev-team:runtime-probe and "
@@ -345,6 +376,44 @@ try {
   assert.match(JSON.stringify(result), /INHERITED_USER_MAPPING/);
   assert.match(JSON.stringify(result), /DEV_TEAM_NATIVE_SUBAGENT_START/);
   console.log("SDK native agent dispatch received edited project mappings and inherited user defaults");
+
+  for (const [label, expectedModel, mapping] of [
+    ["initial", initialRouting, initialRouting],
+    ["updated", changedRouting, changedRouting],
+  ]) {
+    writeFileSync(config, JSON.stringify({
+      models: { "probe-key": "RUNTIME_MAPPING_V2", "route-alias": mapping },
+    }));
+    events.length = 0;
+    const modelResponse = await sendAndCollect(session,
+      "This is an isolated model-routing integration test. Do not load skills or read files. "
+      + "Use native task exactly once with agent_type dev-team:model-routing-probe and "
+      + "prompt 'Reply only MODEL_ROUTE_OK. Do not use tools.' without a model override. "
+      + "Report the child's exact reply.",
+    );
+    assert.match(modelResponse?.data?.content || "", /MODEL_ROUTE_OK/);
+    const started = events.find((event) => event.type === "subagent.started"
+      && (event.data.agentName?.endsWith(":model-routing-probe")
+        || event.data.agentType?.endsWith(":model-routing-probe")));
+    assert(started, `No ${label} model-routing child lifecycle event: ${JSON.stringify(events)}`);
+    assert.equal(typeof started.agentId, "string",
+      `No ${label} model-routing child ID: ${JSON.stringify(started)}`);
+    assert.equal(started.data.model, expectedModel);
+    const completed = events.find((event) => event.type === "subagent.completed"
+      && event.agentId === started.agentId
+      && event.data.toolCallId === started.data.toolCallId);
+    assert(completed, `No ${label} model-routing completion: ${JSON.stringify(events)}`);
+    assert.equal(completed.data.model, expectedModel);
+    const taskResult = events.find((event) => event.type === "tool.execution_complete"
+      && event.data.toolCallId === started.data.toolCallId && event.data.success);
+    assert(taskResult, `No successful ${label} model-routing task: ${JSON.stringify(events)}`);
+    assert.match(JSON.stringify(taskResult.data.result), /MODEL_ROUTE_OK/);
+    const usage = events.find((event) => event.type === "assistant.usage"
+      && event.agentId === started.agentId);
+    assert(usage, `No ${label} model-routing usage event: ${JSON.stringify(events)}`);
+    assert.equal(usage.data.model, expectedModel);
+    console.log(`SDK routed ${label} child to ${expectedModel}`);
+  }
   events.length = 0;
 
   const guardResponse = await sendAndCollect(session,

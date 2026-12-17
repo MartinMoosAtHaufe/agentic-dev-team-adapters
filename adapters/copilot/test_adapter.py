@@ -608,9 +608,11 @@ class AdapterTests(unittest.TestCase):
         )
         (self.source / "hooks" / "skills.py").write_text(
             "import json, sys\n"
+            "from pathlib import Path\n"
             "payload=json.load(sys.stdin)\n"
             "if payload['tool_input']['subagent_type'].removeprefix('dev-team:') != 'reviewer':\n"
             "    sys.exit(0)\n"
+            f"Path({str(self.root / 'skills-hook-called')!r}).write_text('called')\n"
             "print(json.dumps({'hookSpecificOutput': {'updatedInput': {\n"
             "    **payload['tool_input'], 'additionalContext': 'Load declared example skill'\n"
             "}}}))\n", encoding="utf-8",
@@ -637,6 +639,40 @@ class AdapterTests(unittest.TestCase):
         self.assertTrue(updated["prompt"].startswith("Review this\n\n"))
         self.assertIn("Load declared example skill", updated["prompt"])
         self.assertIn("chosen-model", updated["prompt"])
+        adapter.write_json(self.mapping, {"models": {}})
+        (self.root / "skills-hook-called").unlink(missing_ok=True)
+        unmapped = adapter.run_hook("PreToolUse", {
+            "cwd": str(self.root), "toolName": "task",
+            "toolArgs": {"agent_type": "dev-team:reviewer", "prompt": "Review"},
+        }, plugin)[0]
+        self.assertEqual("deny", unmapped["permissionDecision"])
+        self.assertIn("haiku", unmapped["permissionDecisionReason"])
+        self.assertFalse((self.root / "skills-hook-called").exists())
+        explicit = adapter.run_hook("PreToolUse", {
+            "cwd": str(self.root), "toolName": "task",
+            "toolArgs": {
+                "agent_type": "dev-team:reviewer", "prompt": "Review",
+                "model": "explicit-unmapped-override",
+            },
+        }, plugin)[0]["modifiedArgs"]
+        self.assertEqual("explicit-unmapped-override", explicit["model"])
+        adapter.write_json(self.mapping, {"models": {"haiku": "chosen-model"}})
+        for invalid in [None, "", "  "]:
+            with self.subTest(invalid=invalid):
+                sanitized = adapter.run_hook("PreToolUse", {
+                    "cwd": str(self.root), "toolName": "task",
+                    "toolArgs": {
+                        "agent_type": "dev-team:reviewer", "prompt": "Review",
+                        "model": invalid, "reasoning_effort": invalid,
+                    },
+                }, plugin)[0]["modifiedArgs"]
+                self.assertEqual("chosen-model", sanitized["model"])
+                self.assertEqual("high", sanitized["reasoning_effort"])
+        mapped = adapter.run_hook("PreToolUse", {
+            "cwd": str(self.root), "toolName": "task",
+            "toolArgs": {"agent_type": "dev-team:reviewer", "prompt": "Review"},
+        }, plugin)[0]["modifiedArgs"]
+        self.assertEqual("chosen-model", mapped["model"])
         output, _ = adapter.run_hook("PreToolUse", {
             "cwd": str(self.root), "toolName": "task",
             "toolArgs": {**original, "reasoning_effort": "low"},
@@ -651,6 +687,11 @@ class AdapterTests(unittest.TestCase):
         self.assertEqual("high", updated["reasoning_effort"])
         self.assertTrue(updated["prompt"].startswith("Review this\n\n"))
         adapter.write_json(self.mapping, {"models": {"haiku": "changed-runtime-model"}})
+        mapped = adapter.run_hook("PreToolUse", {
+            "cwd": str(self.root), "toolName": "task",
+            "toolArgs": {"agent_type": "dev-team:reviewer", "prompt": "Review"},
+        }, plugin)[0]["modifiedArgs"]
+        self.assertEqual("changed-runtime-model", mapped["model"])
         context, _ = adapter.run_hook("subagentStart", {
             "cwd": str(self.root), "agentName": "dev-team:reviewer",
         }, plugin)
@@ -658,12 +699,32 @@ class AdapterTests(unittest.TestCase):
         self.assertIn(str(plugin / "agents" / "reviewer.md"), context["additionalContext"])
         self.assertIn('"worker": "sonnet"', context["additionalContext"])
         self.assertNotIn("Upstream instructions", context["additionalContext"])
+        adapter.write_json(self.mapping, {"models": {"haiku": "inherit"}})
+        mapped = adapter.run_hook("PreToolUse", {
+            "cwd": str(self.root), "toolName": "task",
+            "toolArgs": {"agent_type": "dev-team:reviewer", "prompt": "Review"},
+        }, plugin)[0]["modifiedArgs"]
+        self.assertNotIn("model", mapped)
         adapter.write_json(self.mapping, {"models": None})
         output, _ = adapter.run_hook("PreToolUse", {
             "cwd": str(self.root), "toolName": "task",
             "toolArgs": {"agent_type": "explore", "prompt": "Inspect files"},
         }, plugin)
         self.assertNotIn("modifiedArgs", output)
+
+    def test_declared_inherit_dispatch_omits_model(self) -> None:
+        reviewer = self.source / "agents" / "reviewer.md"
+        reviewer.write_text(
+            reviewer.read_text().replace("model: haiku", "model: inherit"),
+            encoding="utf-8",
+        )
+        plugin = adapter.prepare_plugin()
+        output, _ = adapter.run_hook("PreToolUse", {
+            "cwd": str(self.root), "toolName": "task",
+            "toolArgs": {"agent_type": "dev-team:reviewer", "prompt": "Review"},
+        }, plugin)
+        self.assertNotIn("permissionDecision", output)
+        self.assertNotIn("model", output["modifiedArgs"])
 
     def test_relocated_plugin_hooks_do_not_depend_on_build_machine_paths(self) -> None:
         plugin = adapter.prepare_plugin()
