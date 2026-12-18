@@ -20,27 +20,26 @@ copilot plugin install dev-team@dev-team-copilot
 ```
 
 Then run `copilot` normally. SDK hosts use the same installed plugin through
-configuration discovery and enabled file hooks; they do not call the builder.
+configuration discovery, plugin hooks, and skills; they do not call the builder.
 Only trust working directories you control.
 
-For a current Node.js SDK/runtime:
+For Node.js `^20.19.0 || >=22.12.0` and the current SDK/runtime:
 
 ```javascript
-import { CopilotClient } from "@github/copilot-sdk";
+import { CopilotClient } from "@microsoft/copilot-sdk";
 
-const client = new CopilotClient();
+const client = new CopilotClient({ mode: "coding-agent" });
 await client.start();
 const session = await client.createSession({
   enableConfigDiscovery: true,
-  enableFileHooks: true,
-  enableSkills: true,
-  trustWorkingDirectory: "session",
+  filesystem: { trustWorkingDirectory: "session" },
+  hooks: { enableHostHooks: true },
+  skills: { enabled: true },
 });
 ```
 
 The standalone SDK integration test exercises installed-plugin discovery.
-The actual VS Code Agents window remains unverified. SDK runtimes do not
-perform CLI marketplace auto-updates.
+The actual VS Code Agents window remains unverified.
 
 ## Runtime model configuration
 
@@ -48,6 +47,9 @@ Set user defaults in `$COPILOT_HOME/dev-team/models.json`, or
 `~/.copilot/dev-team/models.json` when `COPILOT_HOME` is unset.
 Project mappings go in `.github/copilot/dev-team/models.json`.
 Project aliases override matching user aliases; other user mappings remain inherited.
+For native task dispatch, mapped aliases are also passed as the child task's model.
+An explicit task model takes precedence, and an `inherit` declaration or mapping
+leaves the child model unset.
 The adapter finds the nearest project file above the session working directory,
 including that directory, without searching beyond its Git repository boundary.
 Both files use this format:
@@ -62,7 +64,8 @@ Both files use this format:
 
 Replace the example value with your chosen available Copilot model ID, and add mappings
 for the explicit source names you use. There are no built-in mappings.
-You may instead supply mappings explicitly in conversation context.
+You may instead supply mappings explicitly in conversation context, but the
+parent must apply the mapping through `task.model`.
 
 `DEV_TEAM_COPILOT_CONFIG` selects one authoritative file instead of merging user
 and project defaults. Relative paths resolve from the session working directory.
@@ -82,11 +85,17 @@ source model selections through native `task.model`, and pass source effort
 through `task.reasoning_effort`. For omitted or `inherit` model/effort declarations,
 or a model mapping to `inherit`, the parent omits that task override. This leaves
 Copilot's preferences in effect; it does not erase an explicit source preference.
-Unmapped explicit model selections instruct the model to stop and ask, never guess.
+A model supplied in conversation context is applied through `task.model`.
+A declared model with no file or conversation mapping makes the parent stop and
+ask. The dispatch hook also denies an unmapped declared model unless the task
+supplies an explicit `model`.
 The dispatch hook applies a declared effort when the task call does not already
 supply `reasoning_effort`; explicit task overrides win.
 
-This is context-based guidance, **not deterministic model or billing enforcement**.
+Routing is deterministic when the dispatch hook runs. An adapter-side hook
+failure or timeout denies the PreToolUse tool call that triggered it, including
+native task dispatch. This is not hard billing enforcement for model selection
+outside this adapter path.
 The host validates model availability. Main-agent model selection is not adapted;
 direct agent-picker selection retains the host's own behavior. A startup hook
 cannot change an already chosen model.
@@ -99,9 +108,9 @@ declarations to native tool names. Agent bodies, model declarations and unrelate
 metadata stay unchanged. Dispatch IDs such as `dev-team:correctness-review` and
 model-map keys stay unchanged. Retaining filenames also preserves upstream hook
 lookups without adapting their scripts. Runtime context supplies plugin-relative
-paths, upstream policies, model and effort intent, skill-loading instructions and
-Copilot-native workflow overrides. Child agents receive both intent tables too,
-for nested delegation.
+paths, upstream policies, model and effort intent, and skill-loading instructions.
+Child agents receive both intent tables for nested delegation and must load
+`COPILOT-WORKFLOWS.txt` by path when native workflow substitutions are needed.
 
 Orchestration and reviews use native agent dispatch instead of starting nested
 Claude sessions. Preserve upstream phase ordering, human approvals, review gates

@@ -599,6 +599,10 @@ def restore_args(updated: dict, original: dict) -> dict:
     return result
 
 
+def has_text_override(value: object) -> bool:
+    return isinstance(value, str) and bool(value.strip())
+
+
 def run_hook(event: str, payload: dict, plugin: Path = HOME) -> tuple[dict, int]:
     if not isinstance(payload, dict):
         raise TypeError("Hook payload must be an object")
@@ -623,12 +627,33 @@ def run_hook(event: str, payload: dict, plugin: Path = HOME) -> tuple[dict, int]
                 + runtime_context(plugin, agent, cwd=Path(payload["cwd"]))
             )
     is_dispatch = event == "PreToolUse" and normalized["tool_name"] in {"Agent", "Task"}
+    dispatch_mappings: dict[str, str] | None = None
     if is_dispatch:
         agent = normalized["tool_input"].get("subagent_type")
         if not isinstance(agent, str) or not agent:
             raise ValueError("Agent dispatch is missing its agent type")
         is_dispatch = agent.removeprefix("dev-team:") in declared_agents
         if is_dispatch:
+            selected_name = agent.removeprefix("dev-team:")
+            for field in ("model", "reasoning_effort"):
+                if field in normalized["tool_input"] and not has_text_override(
+                    normalized["tool_input"][field]
+                ):
+                    normalized["tool_input"].pop(field)
+            _, dispatch_mappings = runtime_models(Path(payload["cwd"]))
+            model_intent = declared_agents.get(selected_name)
+            if (
+                model_intent and model_intent != "inherit"
+                and model_intent not in dispatch_mappings
+                and "model" not in normalized["tool_input"]
+            ):
+                return {
+                    "permissionDecision": "deny",
+                    "permissionDecisionReason": (
+                        f"No runtime model mapping for dev-team:{selected_name} "
+                        f"({model_intent}); supply task.model or configure the mapping."
+                    ),
+                }, 0
             notes.append(runtime_context(plugin, agent, cwd=Path(payload["cwd"])))
     if event == "PreToolUse" and normalized["tool_name"] == "Bash":
         command = normalized["tool_input"].get("command", "")
@@ -713,7 +738,10 @@ def run_hook(event: str, payload: dict, plugin: Path = HOME) -> tuple[dict, int]
                 output.pop("reason", None)
             combined.update(output)
     if notes and is_dispatch:
-        updated = combined.get("modifiedArgs", normalized["tool_input"])
+        updated = dict(combined.get("modifiedArgs", normalized["tool_input"]))
+        for field in ("model", "reasoning_effort"):
+            if field in updated and not has_text_override(updated[field]):
+                updated.pop(field)
         selected = updated.get("subagent_type") or updated.get("agent_type") or ""
         selected_name = (
             selected.removeprefix("dev-team:")
@@ -723,6 +751,22 @@ def run_hook(event: str, payload: dict, plugin: Path = HOME) -> tuple[dict, int]
         effort = declared_efforts.get(selected_name)
         if effort and effort != "inherit":
             updated.setdefault("reasoning_effort", effort)
+        model_intent = declared_agents.get(selected_name)
+        mappings = dispatch_mappings or {}
+        if (
+            model_intent and model_intent != "inherit"
+            and model_intent not in mappings and "model" not in updated
+        ):
+            return {
+                "permissionDecision": "deny",
+                "permissionDecisionReason": (
+                    f"No runtime model mapping for dev-team:{selected_name} "
+                    f"({model_intent}); supply task.model or configure the mapping."
+                ),
+            }, 0
+        mapped_model = mappings.get(model_intent) if model_intent and model_intent != "inherit" else None
+        if mapped_model and mapped_model != "inherit":
+            updated.setdefault("model", mapped_model)
         original = payload.get("tool_input", payload.get("toolArgs", {}))
         if isinstance(original, str):
             original = json.loads(original)
