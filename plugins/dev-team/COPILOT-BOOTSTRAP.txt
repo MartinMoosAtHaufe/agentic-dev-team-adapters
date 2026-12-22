@@ -16,6 +16,8 @@ This adapter does not select the main
 session's model. The declarations and mappings below guide parent task dispatch.
 Apply explicit user invocation overrides first. Otherwise, when dispatching a
 dev-team agent, pass its mapped model through the native task model argument.
+Also pass its declared effort through the native task reasoning_effort argument.
+Omit that argument when the source effort is absent or `inherit`.
 When using file-based mappings, reread the runtime mapping files in listed order
 and merge aliases before choosing the task model. Later files override earlier
 aliases. Edits do not require rebuilding or restarting the plugin.
@@ -34,6 +36,7 @@ Read COPILOT-WORKFLOWS.txt before a workflow that would launch Claude Code.
 Use native task dispatch for agent work and upstream deterministic helpers for
 mechanical checks; never run Claude subprocesses or claim a skipped gate ran.
 Transcript-dependent Claude metrics and post-compaction recovery are not
-equivalent in Copilot. Do not claim their checks provide full coverage here.
+equivalent in Copilot. Transcript-backed completion, review-verdict, acceptance
+and tier-dispatch recorders are unsupported. Do not claim those gates ran.
 Patch calls enforce destination-path guards, but do not emulate Claude Edit
 content arguments for content-version checks.

@@ -2,22 +2,22 @@
   "SessionStart": [
     {
       "script": "hooks/pending_review_notify.py",
-      "matcher": "*",
+      "matcher": "startup|resume|clear",
       "timeout": 30
     },
     {
       "script": "hooks/repo_review_nudge.py",
-      "matcher": "*",
+      "matcher": "startup|resume|clear",
       "timeout": 30
     },
     {
       "script": "hooks/mcp_json_repowise_nudge.py",
-      "matcher": "*",
+      "matcher": "startup|resume|clear",
       "timeout": 30
     },
     {
       "script": "hooks/codegraph_bootstrap.py",
-      "matcher": "*",
+      "matcher": "startup|resume|clear",
       "timeout": 30
     }
   ],
@@ -29,6 +29,11 @@
     }
   ],
   "PreToolUse": [
+    {
+      "script": "hooks/pre_tool_guard.py",
+      "matcher": "NotebookEdit",
+      "timeout": 30
+    },
     {
       "script": "hooks/pre_tool_guard.py",
       "matcher": "Write|Edit",
@@ -45,7 +50,7 @@
       "timeout": 30
     },
     {
-      "script": "hooks/boundary_events_write_guard.py",
+      "script": "hooks/feature_record_guard.py",
       "matcher": "Write|Edit",
       "timeout": 30
     },
@@ -56,6 +61,11 @@
     },
     {
       "script": "hooks/destructive_guard.py",
+      "matcher": "Bash",
+      "timeout": 30
+    },
+    {
+      "script": "hooks/bash_regulator.py",
       "matcher": "Bash",
       "timeout": 30
     },
@@ -110,28 +120,13 @@
       "timeout": 30
     },
     {
-      "script": "hooks/boundary_events_write_guard.py",
+      "script": "hooks/proto_push_guard.py",
       "matcher": "Bash",
       "timeout": 30
     },
     {
       "script": "hooks/telemetry.py",
       "matcher": "Skill",
-      "timeout": 30
-    },
-    {
-      "script": "hooks/code_intelligence_nudge.py",
-      "matcher": "Read",
-      "timeout": 30
-    },
-    {
-      "script": "hooks/code_intelligence_nudge.py",
-      "matcher": "Grep",
-      "timeout": 30
-    },
-    {
-      "script": "hooks/code_intelligence_nudge.py",
-      "matcher": "Glob",
       "timeout": 30
     },
     {
@@ -147,6 +142,16 @@
     {
       "script": "hooks/subagent_skill_context.py",
       "matcher": "Agent|Task",
+      "timeout": 30
+    },
+    {
+      "script": "hooks/boundary_events_write_guard.py",
+      "matcher": "Write|Edit|MultiEdit|NotebookEdit|Bash",
+      "timeout": 30
+    },
+    {
+      "script": "hooks/pr_gate_write_guard.py",
+      "matcher": "Write|Edit|MultiEdit|NotebookEdit|Bash",
       "timeout": 30
     }
   ],
@@ -182,6 +187,16 @@
       "timeout": 30
     },
     {
+      "script": "hooks/post_lint.py",
+      "matcher": "Edit|Write|MultiEdit",
+      "timeout": 30
+    },
+    {
+      "script": "hooks/post_format.py",
+      "matcher": "Edit|Write|MultiEdit",
+      "timeout": 30
+    },
+    {
       "script": "hooks/mutation_gate.py",
       "matcher": "Bash",
       "timeout": 30
@@ -194,21 +209,6 @@
     {
       "script": "hooks/version_check.py",
       "matcher": "Read",
-      "timeout": 30
-    },
-    {
-      "script": "hooks/code_intelligence_turn_mark.py",
-      "matcher": "mcp__codegraph__.*",
-      "timeout": 30
-    },
-    {
-      "script": "hooks/code_intelligence_turn_mark.py",
-      "matcher": "mcp__plugin_repowise_repowise__.*",
-      "timeout": 30
-    },
-    {
-      "script": "hooks/phase_marker.py",
-      "matcher": "Skill",
       "timeout": 30
     },
     {
@@ -234,16 +234,6 @@
   "SubagentStop": [
     {
       "script": "hooks/task_completion_metrics.py",
-      "matcher": "*",
-      "timeout": 30
-    },
-    {
-      "script": "hooks/subagent_completion_guard.py",
-      "matcher": "*",
-      "timeout": 30
-    },
-    {
-      "script": "hooks/review_verdict_recorder.py",
       "matcher": "*",
       "timeout": 30
     }

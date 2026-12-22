@@ -3,7 +3,7 @@
 name: domain-review
 description: Domain boundaries, abstraction leaks, business logic placement
 tools: ["view", "grep", "rg", "glob", "skill", "codegraph/*", "plugin_repowise_repowise/get_context", "plugin_repowise_repowise/get_symbol", "plugin_repowise_repowise/search_codebase", "plugin_repowise_repowise/get_risk"]
-model: opus
+model: sonnet
 effort: high
 color: green
 skills:
@@ -20,8 +20,8 @@ Cites:
 
 Output JSON: per `${CLAUDE_PLUGIN_ROOT}/knowledge/review-agent-output-contract.md` (Whole-file load: short, canonical schema).
 
-Status: pass=clean model, warn=minor issues, fail=boundary violations
-Severity: error=violation that causes data exposure, cross-context coupling, or untestable code; warning=misplaced logic or missing abstraction that adds friction; suggestion=modeling improvement with no immediate harm
+Status: pass=clean model, warn=warnings or suggestions only, fail=any error-severity finding
+Severity: error=violation that causes data exposure, cross-context coupling, or untestable code, including a business rule in a UI or controller layer, testable only through the transport; warning=misplaced logic between domain and application layers or missing abstraction that adds friction; suggestion=modeling improvement with no immediate harm
 Confidence: high=mechanical (add missing DTO, rename to domain term); medium=direction clear, entity/service split may have tradeoffs; none=requires human judgment (aggregate boundary decisions, bounded context design)
 
 Context needs: project-structure

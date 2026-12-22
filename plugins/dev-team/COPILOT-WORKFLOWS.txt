@@ -37,3 +37,6 @@ Unsupported native equivalence
 Claude transcript analysis, exact token/cost metrics, fresh-HOME isolation and
 post-compaction reinjection are not implemented. Use native host usage and
 session controls; never present Claude-only metrics as Copilot measurements.
+Claude-transcript-dependent nudge, completion, verdict, examination and tier
+recorders are omitted when they cannot consume native Copilot events.
+Do not claim their gate ran; surface unsupported gating before proceeding.

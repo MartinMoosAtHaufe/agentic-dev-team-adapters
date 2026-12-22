@@ -4,7 +4,7 @@ name: concurrency-review
 description: Race conditions, async pitfalls, idempotency, shared state safety
 tools: ["view", "grep", "rg", "glob", "codegraph/*", "plugin_repowise_repowise/get_context", "plugin_repowise_repowise/get_symbol", "plugin_repowise_repowise/search_codebase", "plugin_repowise_repowise/get_risk"]
 model: haiku
-effort: high
+effort: medium
 color: green
 ---
 

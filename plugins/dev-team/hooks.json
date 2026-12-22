@@ -22,7 +22,7 @@
         "type": "command",
         "command": "python \"${PLUGIN_ROOT}/_copilot_adapter.py\" hook PreToolUse",
         "bash": "python3 \"${PLUGIN_ROOT}/_copilot_adapter.py\" hook PreToolUse",
-        "timeoutSec": 730
+        "timeoutSec": 760
       }
     ],
     "PostToolUse": [
@@ -30,7 +30,7 @@
         "type": "command",
         "command": "python \"${PLUGIN_ROOT}/_copilot_adapter.py\" hook PostToolUse",
         "bash": "python3 \"${PLUGIN_ROOT}/_copilot_adapter.py\" hook PostToolUse",
-        "timeoutSec": 400
+        "timeoutSec": 370
       }
     ],
     "SessionEnd": [
@@ -54,7 +54,7 @@
         "type": "command",
         "command": "python \"${PLUGIN_ROOT}/_copilot_adapter.py\" hook SubagentStop",
         "bash": "python3 \"${PLUGIN_ROOT}/_copilot_adapter.py\" hook SubagentStop",
-        "timeoutSec": 100
+        "timeoutSec": 40
       }
     ],
     "subagentStart": [

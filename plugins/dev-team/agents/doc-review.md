@@ -4,7 +4,7 @@ name: doc-review
 description: Documentation accuracy, README staleness, API doc alignment, inline comment drift, ADR update triggers
 tools: ["view", "grep", "rg", "glob", "codegraph/*", "plugin_repowise_repowise/get_context", "plugin_repowise_repowise/get_symbol", "plugin_repowise_repowise/get_why"]
 model: haiku
-effort: medium
+effort: low
 color: green
 skills:
   - source-verification

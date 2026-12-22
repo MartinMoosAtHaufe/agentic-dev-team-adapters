@@ -4,7 +4,7 @@ name: component-architecture-review
 description: Reusable component extraction and frontend duplication — repeated UI patterns, prop drilling, component granularity, inconsistent component APIs
 tools: ["view", "grep", "rg", "glob", "codegraph/*", "plugin_repowise_repowise/get_context", "plugin_repowise_repowise/get_symbol", "plugin_repowise_repowise/search_codebase", "plugin_repowise_repowise/get_risk"]
 model: haiku
-effort: high
+effort: medium
 color: green
 ---
 

@@ -4,7 +4,7 @@ name: react-reactivity-review
 description: React hook rules violations, stale closures in useEffect, missing dependency arrays, setState-during-render, subscription leaks
 tools: ["view", "grep", "rg", "glob", "codegraph/*", "plugin_repowise_repowise/get_context", "plugin_repowise_repowise/get_symbol", "plugin_repowise_repowise/search_codebase", "plugin_repowise_repowise/get_risk"]
 model: haiku
-effort: medium
+effort: low
 color: green
 ---
 

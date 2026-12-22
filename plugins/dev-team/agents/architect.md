@@ -1,10 +1,11 @@
 ---
 name: architect
 description: System design, architecture definition, and technical decision oversight
-tools: ["view", "grep", "rg", "glob", "bash", "read_bash", "stop_bash", "list_bash", "powershell", "read_powershell", "stop_powershell", "list_powershell", "skill", "codegraph/*", "plugin_repowise_repowise/get_context", "plugin_repowise_repowise/get_symbol", "plugin_repowise_repowise/search_codebase", "plugin_repowise_repowise/get_risk", "plugin_repowise_repowise/get_why"]
+tools: ["view", "grep", "rg", "glob", "create", "bash", "read_bash", "stop_bash", "list_bash", "powershell", "read_powershell", "stop_powershell", "list_powershell", "skill", "codegraph/*", "plugin_repowise_repowise/get_context", "plugin_repowise_repowise/get_symbol", "plugin_repowise_repowise/search_codebase", "plugin_repowise_repowise/get_risk", "plugin_repowise_repowise/get_why"]
 model: opus
 effort: high
-color: cyan
+color: yellow
+memory: project
 skills:
   - quality-gate-pipeline
   - design-doc

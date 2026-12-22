@@ -4,7 +4,7 @@ name: a11y-review
 description: WCAG 2.1 AA compliance, semantic HTML, ARIA, keyboard navigation, focus management
 tools: ["view", "grep", "rg", "glob", "codegraph/*", "plugin_repowise_repowise/get_context", "plugin_repowise_repowise/get_symbol", "plugin_repowise_repowise/search_codebase", "plugin_repowise_repowise/get_risk"]
 model: haiku
-effort: medium
+effort: low
 color: green
 ---
 
@@ -61,7 +61,7 @@ Keyboard navigation:
 - Click handlers without corresponding keyboard handlers (onkeydown/onkeyup)
 - Custom interactive elements missing tabindex
 - Focus traps without escape mechanism
-- Missing visible focus indicators (outline:none without replacement)
+- Missing visible focus indicators (outline:none with no replacement; a `:focus-visible` box-shadow or outline that meets 3:1 is a replacement, so do not flag it)
 
 Color and contrast:
 
