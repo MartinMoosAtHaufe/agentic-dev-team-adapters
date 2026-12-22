@@ -32,13 +32,18 @@ TOOLS = {
     "WebSearch": ["web_search"],
     "AskUserQuestion": ["ask_user"],
 }
-CLAUDE_TOOLS = {
-    name: alias for alias, names in TOOLS.items() for name in names
-}
+CLAUDE_TOOLS = {name: alias for alias, names in TOOLS.items() for name in names}
 CLAUDE_TOOLS.update({"task": "Agent", "apply_patch": "Edit"})
 EVENTS = {
-    "SessionStart", "SessionEnd", "UserPromptSubmit", "PreToolUse",
-    "PostToolUse", "Stop", "SubagentStop", "PreCompact", "subagentStart",
+    "SessionStart",
+    "SessionEnd",
+    "UserPromptSubmit",
+    "PreToolUse",
+    "PostToolUse",
+    "Stop",
+    "SubagentStop",
+    "PreCompact",
+    "subagentStart",
 }
 UNSUPPORTED_HOOKS = {
     "hooks/autocompact_setup_nudge.py": "Claude-specific compaction configuration",
@@ -171,7 +176,8 @@ def agent_declaration(text: str, field: str) -> str | None:
     if not match:
         raise ValueError("Agent is missing YAML frontmatter")
     declarations = re.findall(
-        rf"(?m)^{re.escape(field)}:[ \t]*([^\r\n]*)\r?$", match[1],
+        rf"(?m)^{re.escape(field)}:[ \t]*([^\r\n]*)\r?$",
+        match[1],
     )
     if len(declarations) > 1:
         raise ValueError(f"Agent declares multiple {field} fields")
@@ -193,7 +199,12 @@ def agent_model(text: str) -> str | None:
 def agent_effort(text: str) -> str | None:
     effort = agent_declaration(text, "effort")
     if effort is not None and effort not in {
-        "low", "medium", "high", "xhigh", "max", "inherit",
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max",
+        "inherit",
     }:
         raise ValueError(f"Unsupported effort declaration: {effort}")
     return effort
@@ -203,7 +214,8 @@ def claude_launchers(contents: list[tuple[Path, bytes]], source: Path) -> list[s
     main_guard = ast.dump(ast.parse('__name__ == "__main__"', mode="eval").body)
     modules = {
         path.relative_to(source): ast.parse(content, filename=str(path))
-        for path, content in contents if path.suffix == ".py"
+        for path, content in contents
+        if path.suffix == ".py"
     }
     dependencies: dict[tuple[Path, str], set[tuple[Path, str]]] = {}
     launchers: set[tuple[Path, str]] = set()
@@ -212,19 +224,33 @@ def claude_launchers(contents: list[tuple[Path, bytes]], source: Path) -> list[s
         for node in ast.walk(tree):
             imports = (
                 [(alias.name, alias.asname or alias.name, None) for alias in node.names]
-                if isinstance(node, ast.Import) else
-                [(node.module, alias.asname or alias.name, alias.name) for alias in node.names]
-                if isinstance(node, ast.ImportFrom) and node.module else []
+                if isinstance(node, ast.Import)
+                else [
+                    (node.module, alias.asname or alias.name, alias.name)
+                    for alias in node.names
+                ]
+                if isinstance(node, ast.ImportFrom) and node.module
+                else []
             )
             for name, local, symbol in imports:
                 module = Path(*name.split(".")).with_suffix(".py")
-                resolved = next((candidate for candidate in (
-                    path.parent / module, Path("scripts") / module,
-                ) if candidate in modules), None)
+                resolved = next(
+                    (
+                        candidate
+                        for candidate in (
+                            path.parent / module,
+                            Path("scripts") / module,
+                        )
+                        if candidate in modules
+                    ),
+                    None,
+                )
                 if resolved:
                     bindings[local] = (resolved, symbol)
         functions = {
-            node.name for node in tree.body if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+            node.name
+            for node in tree.body
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
         }
         scopes = []
         for node in tree.body:
@@ -242,8 +268,7 @@ def claude_launchers(contents: list[tuple[Path, bytes]], source: Path) -> list[s
                     first = node.elts[0]
                     if (
                         isinstance(first, ast.Constant) and first.value == "claude"
-                        or isinstance(first, ast.Name) and first.id == "CLAUDE_CLI"
-                    ):
+                    ) or (isinstance(first, ast.Name) and first.id == "CLAUDE_CLI"):
                         launchers.add(key)
                 if isinstance(node, (ast.Import, ast.ImportFrom)):
                     for alias in node.names:
@@ -258,12 +283,16 @@ def claude_launchers(contents: list[tuple[Path, bytes]], source: Path) -> list[s
                         imported.add((path, name))
                     elif name in bindings and bindings[name][1]:
                         imported.add(bindings[name])
-                elif isinstance(node.func, ast.Attribute) and isinstance(node.func.value, ast.Name):
+                elif isinstance(node.func, ast.Attribute) and isinstance(
+                    node.func.value, ast.Name
+                ):
                     binding = bindings.get(node.func.value.id)
                     if binding and binding[1] is None:
                         imported.add((binding[0], node.func.attr))
     while True:
-        additions = {path for path, imports in dependencies.items() if imports & launchers}
+        additions = {
+            path for path, imports in dependencies.items() if imports & launchers
+        }
         if additions <= launchers:
             break
         launchers.update(additions)
@@ -292,11 +321,13 @@ def hook_specs(source: Path) -> dict[str, list[dict]]:
                 script = match["script"]
                 if not (source / script).is_file():
                     raise ValueError(f"Missing upstream hook: {script}")
-                specs.append({
-                    "script": script,
-                    "matcher": group.get("matcher", "*"),
-                    "timeout": hook.get("timeout", 30),
-                })
+                specs.append(
+                    {
+                        "script": script,
+                        "matcher": group.get("matcher", "*"),
+                        "timeout": hook.get("timeout", 30),
+                    }
+                )
         events[event] = specs
     return events
 
@@ -304,10 +335,15 @@ def hook_specs(source: Path) -> dict[str, list[dict]]:
 def runtime_models(cwd: Path | None = None) -> tuple[list[Path], dict[str, str]]:
     cwd = (cwd or Path.cwd()).resolve()
     configured = os.environ.get("DEV_TEAM_COPILOT_CONFIG")
-    paths = [cwd / Path(configured).expanduser()] if configured else [
-        Path(os.environ.get("COPILOT_HOME", str(Path.home() / ".copilot")))
-        / "dev-team" / "models.json"
-    ]
+    paths = (
+        [cwd / Path(configured).expanduser()]
+        if configured
+        else [
+            Path(os.environ.get("COPILOT_HOME", str(Path.home() / ".copilot")))
+            / "dev-team"
+            / "models.json"
+        ]
+    )
     if not configured:
         for directory in (cwd, *cwd.parents):
             project = directory / ".github" / "copilot" / "dev-team" / "models.json"
@@ -332,15 +368,22 @@ def runtime_models(cwd: Path | None = None) -> tuple[list[Path], dict[str, str]]
             raise ValueError(f"Unknown runtime configuration fields in {path}")
         layer = config.get("models")
         if not isinstance(layer, dict) or any(
-            not isinstance(value, str) or not value or any(char.isspace() for char in value)
-            for pair in layer.items() for value in pair
+            not isinstance(value, str)
+            or not value
+            or any(char.isspace() for char in value)
+            for pair in layer.items()
+            for value in pair
         ):
-            raise ValueError(f"models must map nonempty upstream names to model IDs or inherit: {path}")
+            raise ValueError(
+                f"models must map nonempty upstream names to model IDs or inherit: {path}"
+            )
         models.update(layer)
     return paths, models
 
 
-def runtime_context(plugin: Path, agent: str | None = None, cwd: Path | None = None) -> str:
+def runtime_context(
+    plugin: Path, agent: str | None = None, cwd: Path | None = None
+) -> str:
     paths, mappings = runtime_models(cwd)
     state = read_json(plugin / "adapter-state.json")
     model_intent = state["agent_models"]
@@ -359,10 +402,12 @@ def runtime_context(plugin: Path, agent: str | None = None, cwd: Path | None = N
                 "using native skill or file-read tools before acting."
             )
     else:
-        notes.extend([
-            (plugin / "CLAUDE.md").read_text(encoding="utf-8"),
-            (plugin / "COPILOT-WORKFLOWS.txt").read_text(encoding="utf-8"),
-        ])
+        notes.extend(
+            [
+                (plugin / "CLAUDE.md").read_text(encoding="utf-8"),
+                (plugin / "COPILOT-WORKFLOWS.txt").read_text(encoding="utf-8"),
+            ]
+        )
     notes.append(
         "Upstream agent model intent: " + json.dumps(model_intent, sort_keys=True)
     )
@@ -382,10 +427,18 @@ def prepare_plugin(source: Path | str | None = None) -> Path:
     manifest = read_json(source / ".claude-plugin" / "plugin.json")
     specs = hook_specs(source)
     files = sorted(
-        p for p in source.rglob("*")
+        p
+        for p in source.rglob("*")
         if p.is_file()
         and not set(p.relative_to(source).parts)
-        & {"tests", "__pycache__", ".pytest_cache", ".ruff_cache", ".git", ".claude-plugin"}
+        & {
+            "tests",
+            "__pycache__",
+            ".pytest_cache",
+            ".ruff_cache",
+            ".git",
+            ".claude-plugin",
+        }
     )
     digest = hashlib.sha256(Path(__file__).read_bytes())
     digest.update(Path(__file__).with_name("agent_profiles.py").read_bytes())
@@ -412,9 +465,13 @@ def prepare_plugin(source: Path | str | None = None) -> Path:
     for entries in specs.values():
         for entry in entries[:]:
             if entry["script"] in UNSUPPORTED_HOOKS:
-                warnings.add(f"{entry['script']} omitted: {UNSUPPORTED_HOOKS[entry['script']]}")
+                warnings.add(
+                    f"{entry['script']} omitted: {UNSUPPORTED_HOOKS[entry['script']]}"
+                )
                 entries.remove(entry)
-    with tempfile.TemporaryDirectory(prefix="projection-", dir=filesystem_path(generated)) as temporary:
+    with tempfile.TemporaryDirectory(
+        prefix="projection-", dir=filesystem_path(generated)
+    ) as temporary:
         stage = filesystem_path(Path(temporary) / "dev-team")
         stage.mkdir()
         agent_models = {}
@@ -450,42 +507,49 @@ def prepare_plugin(source: Path | str | None = None) -> Path:
         for event in dict.fromkeys([*specs, "subagentStart", "PreToolUse"]):
             entries = specs.get(event, [])
             bash = f'python3 "${{PLUGIN_ROOT}}/_copilot_adapter.py" hook {event}'
-            hooks[event] = [{
-                "type": "command",
-                "command": f'python "${{PLUGIN_ROOT}}/_copilot_adapter.py" hook {event}',
-                "bash": bash,
-                "timeoutSec": max(30, sum(entry["timeout"] for entry in entries) + 10),
-            }]
+            hooks[event] = [
+                {
+                    "type": "command",
+                    "command": f'python "${{PLUGIN_ROOT}}/_copilot_adapter.py" hook {event}',
+                    "bash": bash,
+                    "timeoutSec": max(
+                        30, sum(entry["timeout"] for entry in entries) + 10
+                    ),
+                }
+            ]
         manifest["hooks"] = "hooks.json"
         write_json(stage / "plugin.json", manifest)
         write_json(stage / "hooks.json", {"version": 1, "hooks": hooks})
-        write_json(stage / "adapter-state.json", {
-            "fingerprint": fingerprint,
-            "version": manifest["version"],
-            "agent_models": agent_models,
-            "agent_efforts": agent_efforts,
-            "claude_launchers": claude_launchers(contents, source),
-            "limitations": sorted(warnings),
-        })
+        write_json(
+            stage / "adapter-state.json",
+            {
+                "fingerprint": fingerprint,
+                "version": manifest["version"],
+                "agent_models": agent_models,
+                "agent_efforts": agent_efforts,
+                "claude_launchers": claude_launchers(contents, source),
+                "limitations": sorted(warnings),
+            },
+        )
         for attempt in range(5):
             try:
                 stage.rename(target)
                 break
             except FileExistsError:
-                if not stamp.is_file() or read_json(stamp)["fingerprint"] != fingerprint:
+                if (
+                    not stamp.is_file()
+                    or read_json(stamp)["fingerprint"] != fingerprint
+                ):
                     raise
                 break
             except PermissionError as error:
-                if (
-                    os.name != "nt" or error.winerror not in {5, 32, 33}
-                    or attempt == 4
-                ):
+                if os.name != "nt" or error.winerror not in {5, 32, 33} or attempt == 4:
                     raise
                 print(
                     f"dev-team-copilot: retrying projection publication after {error}",
                     file=sys.stderr,
                 )
-                time.sleep(0.05 * 2 ** attempt)
+                time.sleep(0.05 * 2**attempt)
     return target
 
 
@@ -496,11 +560,15 @@ def matches(matcher: str, value: str) -> bool:
 def normalize_payload(payload: dict) -> dict:
     result = dict(payload)
     for native, claude in [
-        ("sessionId", "session_id"), ("transcriptPath", "transcript_path"),
+        ("sessionId", "session_id"),
+        ("transcriptPath", "transcript_path"),
         ("agentTranscriptPath", "agent_transcript_path"),
-        ("toolResult", "tool_response"), ("agentType", "agent_type"),
-        ("agentName", "agent_name"), ("agentId", "agent_id"),
-        ("parentAgentId", "parent_agent_id"), ("response", "last_assistant_message"),
+        ("toolResult", "tool_response"),
+        ("agentType", "agent_type"),
+        ("agentName", "agent_name"),
+        ("agentId", "agent_id"),
+        ("parentAgentId", "parent_agent_id"),
+        ("response", "last_assistant_message"),
         ("tool_result", "tool_response"),
     ]:
         if native in result:
@@ -526,7 +594,9 @@ def normalize_payload(payload: dict) -> dict:
     if "agent_type" in args:
         args.setdefault("subagent_type", args["agent_type"])
     for native, claude in [
-        ("file_text", "content"), ("old_str", "old_string"), ("new_str", "new_string"),
+        ("file_text", "content"),
+        ("old_str", "old_string"),
+        ("new_str", "new_string"),
     ]:
         if native in args:
             args.setdefault(claude, args[native])
@@ -536,7 +606,9 @@ def normalize_payload(payload: dict) -> dict:
 
 def invocation_payloads(payload: dict, event: str) -> list[dict]:
     normalized = normalize_payload(payload)
-    normalized["hook_event_name"] = "SubagentStart" if event == "subagentStart" else event
+    normalized["hook_event_name"] = (
+        "SubagentStart" if event == "subagentStart" else event
+    )
     args = normalized["tool_input"]
     patch = args.get("input") or args.get("patch") or args.get("patchText")
     is_patch = payload.get("tool_name", payload.get("toolName")) == "apply_patch" or (
@@ -546,11 +618,16 @@ def invocation_payloads(payload: dict, event: str) -> list[dict]:
         return [normalized]
     if not isinstance(patch, str):
         raise TypeError("Cannot guard apply_patch: no recognized patch input")
-    paths = re.findall(r"(?m)^\*\*\* (?:Add File|Update File|Delete File|Move to): (.+)\r?$", patch)
+    paths = re.findall(
+        r"(?m)^\*\*\* (?:Add File|Update File|Delete File|Move to): (.+)\r?$", patch
+    )
     if not paths:
         raise ValueError("Cannot guard apply_patch: no file headers")
     return [
-        {**normalized, "tool_input": {**normalized["tool_input"], "file_path": path.strip()}}
+        {
+            **normalized,
+            "tool_input": {**normalized["tool_input"], "file_path": path.strip()},
+        }
         for path in dict.fromkeys(paths)
     ]
 
@@ -589,7 +666,9 @@ def restore_args(updated: dict, original: dict) -> dict:
     if "path" in original and "file_path" in result:
         result["path"] = result.pop("file_path")
     for native, claude in [
-        ("file_text", "content"), ("old_str", "old_string"), ("new_str", "new_string"),
+        ("file_text", "content"),
+        ("old_str", "old_string"),
+        ("new_str", "new_string"),
     ]:
         if native in original and claude in result:
             result[native] = result.pop(claude)
@@ -643,7 +722,8 @@ def run_hook(event: str, payload: dict, plugin: Path = HOME) -> tuple[dict, int]
             _, dispatch_mappings = runtime_models(Path(payload["cwd"]))
             model_intent = declared_agents.get(selected_name)
             if (
-                model_intent and model_intent != "inherit"
+                model_intent
+                and model_intent != "inherit"
                 and model_intent not in dispatch_mappings
                 and "model" not in normalized["tool_input"]
             ):
@@ -661,9 +741,13 @@ def run_hook(event: str, payload: dict, plugin: Path = HOME) -> tuple[dict, int]
             raise ValueError("Shell command must be a string")
         # shlex does not understand PowerShell here-string delimiters.
         routing_command = re.sub(
-            r"""(?ms)@(['"])[ \t]*\r?\n.*?^\1@""", "''", command,
+            r"""(?ms)@(['"])[ \t]*\r?\n.*?^\1@""",
+            "''",
+            command,
         )
-        tokens = [token.strip("'\"") for token in shlex.split(routing_command, posix=False)]
+        tokens = [
+            token.strip("'\"") for token in shlex.split(routing_command, posix=False)
+        ]
         basenames = [re.split(r"[/\\]", token)[-1] for token in tokens]
         invokes_python = any(
             re.fullmatch(r"python(?:3(?:\.\d+)?)?(?:\.exe)?", name)
@@ -676,6 +760,7 @@ def run_hook(event: str, payload: dict, plugin: Path = HOME) -> tuple[dict, int]
         for token, name in zip(
             tokens if invokes_python else tokens[:1],
             basenames if invokes_python else basenames[:1],
+            strict=False,
         ):
             if name not in launcher_names:
                 continue
@@ -709,16 +794,24 @@ def run_hook(event: str, payload: dict, plugin: Path = HOME) -> tuple[dict, int]
     for invocation in invocation_payloads(payload, event):
         for spec in config.get(event, []):
             selector = (
-                invocation.get("tool_name", "") if event in {"PreToolUse", "PostToolUse"}
-                else invocation.get("source", "") if event == "SessionStart" else ""
+                invocation.get("tool_name", "")
+                if event in {"PreToolUse", "PostToolUse"}
+                else invocation.get("source", "")
+                if event == "SessionStart"
+                else ""
             )
             if not matches(spec["matcher"], selector):
                 continue
             process = subprocess.run(
                 [sys.executable, str(plugin / spec["script"])],
-                input=json.dumps(invocation), capture_output=True, text=True,
-                encoding="utf-8", cwd=payload["cwd"], env=env,
-                timeout=spec["timeout"], check=False,
+                input=json.dumps(invocation),
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                cwd=payload["cwd"],
+                env=env,
+                timeout=spec["timeout"],
+                check=False,
             )
             if process.stderr:
                 sys.stderr.write(process.stderr)
@@ -744,9 +837,7 @@ def run_hook(event: str, payload: dict, plugin: Path = HOME) -> tuple[dict, int]
                 updated.pop(field)
         selected = updated.get("subagent_type") or updated.get("agent_type") or ""
         selected_name = (
-            selected.removeprefix("dev-team:")
-            if isinstance(selected, str)
-            else ""
+            selected.removeprefix("dev-team:") if isinstance(selected, str) else ""
         )
         effort = declared_efforts.get(selected_name)
         if effort and effort != "inherit":
@@ -754,8 +845,10 @@ def run_hook(event: str, payload: dict, plugin: Path = HOME) -> tuple[dict, int]
         model_intent = declared_agents.get(selected_name)
         mappings = dispatch_mappings or {}
         if (
-            model_intent and model_intent != "inherit"
-            and model_intent not in mappings and "model" not in updated
+            model_intent
+            and model_intent != "inherit"
+            and model_intent not in mappings
+            and "model" not in updated
         ):
             return {
                 "permissionDecision": "deny",
@@ -764,15 +857,23 @@ def run_hook(event: str, payload: dict, plugin: Path = HOME) -> tuple[dict, int]
                     f"({model_intent}); supply task.model or configure the mapping."
                 ),
             }, 0
-        mapped_model = mappings.get(model_intent) if model_intent and model_intent != "inherit" else None
+        mapped_model = (
+            mappings.get(model_intent)
+            if model_intent and model_intent != "inherit"
+            else None
+        )
         if mapped_model and mapped_model != "inherit":
             updated.setdefault("model", mapped_model)
         original = payload.get("tool_input", payload.get("toolArgs", {}))
         if isinstance(original, str):
             original = json.loads(original)
-        combined["modifiedArgs"] = restore_args({
-            **updated, "additionalContext": "\n\n".join(notes),
-        }, original)
+        combined["modifiedArgs"] = restore_args(
+            {
+                **updated,
+                "additionalContext": "\n\n".join(notes),
+            },
+            original,
+        )
         selected = combined["modifiedArgs"].get("agent_type")
         if selected in declared_agents:
             combined["modifiedArgs"]["agent_type"] = "dev-team:" + selected
@@ -811,23 +912,40 @@ def main(argv: list[str] | None = None) -> int:
         finally:
             signal.signal(signal.SIGINT, interrupt)
     except (
-        OSError, ValueError, KeyError, TypeError, RuntimeError,
-        subprocess.TimeoutExpired, re.error, SyntaxError,
+        OSError,
+        ValueError,
+        KeyError,
+        TypeError,
+        RuntimeError,
+        subprocess.TimeoutExpired,
+        re.error,
+        SyntaxError,
     ) as error:
         print(f"dev-team-copilot: {error}", file=sys.stderr)
         if options.action == "hook" and options.args[:1] == ["PreToolUse"]:
-            print(json.dumps({
-                "permissionDecision": "deny",
-                "permissionDecisionReason": f"dev-team adapter failed: {error}",
-            }))
+            print(
+                json.dumps(
+                    {
+                        "permissionDecision": "deny",
+                        "permissionDecisionReason": f"dev-team adapter failed: {error}",
+                    }
+                )
+            )
             return 0
-        if options.action == "hook" and options.args[:1] in [["SessionStart"], ["subagentStart"]]:
-            print(json.dumps({
-                "additionalContext": (
-                    f"DEV_TEAM_RUNTIME_ERROR: {error}. Stop dev-team work and report "
-                    "this error to the user; do not silently substitute defaults."
-                ),
-            }))
+        if options.action == "hook" and options.args[:1] in [
+            ["SessionStart"],
+            ["subagentStart"],
+        ]:
+            print(
+                json.dumps(
+                    {
+                        "additionalContext": (
+                            f"DEV_TEAM_RUNTIME_ERROR: {error}. Stop dev-team work and report "
+                            "this error to the user; do not silently substitute defaults."
+                        ),
+                    }
+                )
+            )
             return 0
         return 1
 
